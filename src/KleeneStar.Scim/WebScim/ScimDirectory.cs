@@ -39,7 +39,8 @@ namespace KleeneStar.Scim.WebScim
         public ScimConnection Connection => connection;
 
         /// <summary>
-        /// Gets the links of the accounts, those of deleted ones included.
+        /// Gets the links of the accounts, those of deleted ones included. An account an
+        /// administrator moved to another source has none.
         /// </summary>
         public Dictionary<Guid, ScimLink> UserLinks => _users ??= _links.Where(x => x.IdentityId is not null).ToDictionary(x => x.IdentityId.Value);
 

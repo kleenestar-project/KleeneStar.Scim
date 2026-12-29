@@ -62,17 +62,10 @@ namespace KleeneStar.Scim.WebScim
             }
 
             var resource = directory.Read(account);
-            var link = directory.UserLinks.GetValueOrDefault(account.Id);
 
             ScimPatch.Merge(resource, "replace", body);
 
-            if (link is not null)
-            {
-                link.Deleted = null;
-                link.Created = DateTime.UtcNow;
-            }
-
-            return Write(directory, account, link, resource, returning: true);
+            return Write(directory, account, directory.UserLinks.GetValueOrDefault(account.Id), resource, returning: true);
         }
 
         /// <summary>
@@ -185,7 +178,8 @@ namespace KleeneStar.Scim.WebScim
         }
 
         /// <summary>
-        /// Writes a resource onto its account.
+        /// Writes a resource onto its account. Everything is judged before anything is written, so
+        /// a refused request changes nothing.
         /// </summary>
         /// <param name="directory">The directory.</param>
         /// <param name="account">The account, or <see langword="null"/> for a new one.</param>
@@ -221,11 +215,6 @@ namespace KleeneStar.Scim.WebScim
                 CheckEmail(email);
             }
 
-            if (renamed || moved)
-            {
-                Claim(directory, id, renamed ? userName : null, moved && email.Length > 0 ? email : null);
-            }
-
             var active = Active(resource);
             var given = Clip(ScimJson.Text((resource["name"] as JsonObject)?["givenName"]), 128);
             var family = Clip(ScimJson.Text((resource["name"] as JsonObject)?["familyName"]), 128);
@@ -234,6 +223,17 @@ namespace KleeneStar.Scim.WebScim
             if (externalId is not null && directory.UserLinks.Values.Any(x => x.IdentityId != id && x.Deleted is null && x.ExternalId == externalId))
             {
                 throw ScimException.Taken($"Another account has the externalId '{externalId}'.");
+            }
+
+            // while an account is deleted its logins are free, so one that comes back asks for them
+            // again although they are the ones it had
+            var back = directory.IsDeleted(id);
+
+            // the last thing judged, because it also writes: it takes the user name from an account
+            // the provider deleted
+            if (renamed || moved || back)
+            {
+                Claim(directory, id, renamed || back ? userName : null, (moved || back) && email.Length > 0 ? email : null);
             }
 
             account.Name = Clip(NameOf(account, link, resource, given, family) ?? userName, 128);
@@ -282,17 +282,50 @@ namespace KleeneStar.Scim.WebScim
                 link.GivenName = given;
                 link.FamilyName = family;
                 link.Updated = now;
+
+                if (returning)
+                {
+                    link.Created = now;
+                    link.Deleted = null;
+                }
+
                 ModelHub.SetScimLink(link);
             }
 
-            if (directory.Connection.SubjectFromExternalId && externalId is not null
-                && (linked != externalId || account.ExternalSubject != externalId)
-                && !CoreHub.CredentialManager.LinkExternalSubject(id, externalId))
+            if (directory.Connection.SubjectFromExternalId && (linked != externalId || account.ExternalSubject != externalId))
             {
-                ScimHub.Log?.Warning($"SCIM connection '{directory.Connection.Key}': the externalId of the account '{userName}' could not be linked as the subject of its sign-in; the source is not registered, or another account has it.");
+                Bind(directory, account, linked, externalId);
             }
 
             return id;
+        }
+
+        /// <summary>
+        /// Makes the external id the subject an account signs in with.
+        /// </summary>
+        /// <remarks>
+        /// An external id the account no longer has must not sign in to it any more: the provider
+        /// may give it to somebody else. A subject that was no external id, but bound by a sign-in,
+        /// stays until the provider names one.
+        /// </remarks>
+        /// <param name="directory">The directory.</param>
+        /// <param name="account">The account.</param>
+        /// <param name="former">The external id it had, or <see langword="null"/>.</param>
+        /// <param name="externalId">The external id it has, or <see langword="null"/>.</param>
+        private static void Bind(ScimDirectory directory, Identity account, string former, string externalId)
+        {
+            if (externalId is not null && CoreHub.CredentialManager.LinkExternalSubject(account.Id, externalId))
+            {
+                return;
+            }
+
+            var stale = former is not null && former != externalId && account.ExternalSubject == former;
+            var released = !stale || CoreHub.CredentialManager.LinkExternalSubject(account.Id, null);
+
+            if (externalId is not null || !released)
+            {
+                ScimHub.Log?.Warning($"SCIM connection '{directory.Connection.Key}': the subject of the sign-in of the account '{account.UserName}' could not follow its externalId; the source is not registered, or another account has it.");
+            }
         }
 
         /// <summary>
@@ -400,7 +433,8 @@ namespace KleeneStar.Scim.WebScim
         }
 
         /// <summary>
-        /// Makes sure that nobody else signs in with a user name or an e-mail address.
+        /// Makes sure that nobody else signs in with a user name or an e-mail address, whether it is
+        /// the user name or the e-mail address of the other account.
         /// </summary>
         /// <param name="directory">The directory.</param>
         /// <param name="id">The account that gets them.</param>
@@ -411,7 +445,7 @@ namespace KleeneStar.Scim.WebScim
             foreach (var other in directory.Logins.Where(x => x.Id != id && !directory.IsDeleted(x.Id)))
             {
                 var taken = Same(other.UserName, userName) || Same(other.Email, userName) ? userName
-                    : Same(other.UserName, email) ? email
+                    : Same(other.UserName, email) || Same(other.Email, email) ? email
                     : null;
 
                 if (taken is null)

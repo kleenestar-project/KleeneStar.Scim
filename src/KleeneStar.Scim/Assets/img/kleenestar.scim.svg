@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg width="150" height="150" viewBox="0 0 150 150" version="1.1" xmlns="http://www.w3.org/2000/svg">
+  <title>KleeneStar.Scim</title>
+  <rect width="150" height="150" x="0" y="0" style="fill:#ff6600;stroke:none" />
+  <!-- an account, and the arrow that brings it here -->
+  <g style="fill:none;stroke:#ffffff;stroke-width:9;stroke-linecap:round;stroke-linejoin:round">
+    <circle cx="93" cy="50" r="20" />
+    <path d="M55,120 v-6 a26,26 0 0 1 26,-26 h24 a26,26 0 0 1 26,26 v6" />
+    <path d="M16,69 h34" />
+    <path d="M36,53 l16,16 l-16,16" />
+  </g>
+</svg>

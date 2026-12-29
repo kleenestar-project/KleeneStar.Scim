@@ -1,0 +1,24 @@
+# de-DE language resource file
+plugin.name=KleeneStar.Scim
+plugin.description=SCIM-Server: Ein Identitätsanbieter legt Konten an, ändert und sperrt sie und pflegt Gruppen.
+scim.title=SCIM
+scim.description=Ein Identitätsanbieter pflegt über SCIM 2.0 die Konten seiner Anmeldequelle: Er legt sie an, ändert und sperrt sie und führt Gruppen daraus. Mit dem Sperren eines Kontos enden sofort seine Sitzungen und Zugriffstoken. Interne Konten und hier angelegte Gruppen erreicht er nicht.
+scim.setting=Einstellung
+scim.value=Wert
+scim.address=Adresse für den Identitätsanbieter
+scim.server=Server
+scim.on=an
+scim.off=aus, es ist keine Verbindung eingerichtet
+scim.connections=Verbindungen
+scim.connection=Verbindung
+scim.source=Anmeldequelle
+scim.state=Zustand
+scim.ready=bereit
+scim.unregistered=Konten werden gepflegt, aber niemand kann sich anmelden: Keine Anmeldequelle hat diesen Schlüssel.
+scim.problem.local=Nicht nutzbar: Interne Konten pflegt kein Identitätsanbieter.
+scim.problem.key=Nicht nutzbar: Der Schlüssel ist länger als 64 Zeichen.
+scim.problem.missing=Nicht nutzbar: Das Zugriffstoken fehlt.
+scim.problem.short=Nicht nutzbar: Das Zugriffstoken braucht mindestens 32 Zeichen.
+scim.problem.shared=Nicht nutzbar: Eine andere Verbindung hat dasselbe Zugriffstoken.
+scim.configure=Eine Verbindung wird in der Datei settings/kleenestar.scim.settings.json unter dem Schlüssel ihrer Anmeldequelle eingerichtet. Das Zugriffstoken gehört in eine Umgebungsvariable, zum Beispiel WEBEXPRESS_Plugins__kleenestar.scim__Connections__entra__AccessToken. Eine Änderung braucht einen Neustart.
+scim.audit=Audit-Protokoll öffnen

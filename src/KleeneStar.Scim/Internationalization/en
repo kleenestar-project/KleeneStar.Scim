@@ -1,0 +1,24 @@
+# en-US language resource file
+plugin.name=KleeneStar.Scim
+plugin.description=SCIM server: lets an identity provider create, change and disable accounts and maintain groups.
+scim.title=SCIM
+scim.description=An identity provider maintains the accounts of its sign-in source through SCIM 2.0: it creates, changes and disables them and keeps groups of them. Disabling an account ends its sessions and access tokens at once. Internal accounts and groups created here are out of its reach.
+scim.setting=Setting
+scim.value=Value
+scim.address=Address for the identity provider
+scim.server=Server
+scim.on=on
+scim.off=off, no connection is configured
+scim.connections=Connections
+scim.connection=Connection
+scim.source=Sign-in source
+scim.state=State
+scim.ready=ready
+scim.unregistered=Accounts are maintained, but nobody can sign in: no sign-in source has this key.
+scim.problem.local=Not usable: internal accounts are not maintained by an identity provider.
+scim.problem.key=Not usable: the key is longer than 64 characters.
+scim.problem.missing=Not usable: the access token is missing.
+scim.problem.short=Not usable: the access token needs at least 32 characters.
+scim.problem.shared=Not usable: another connection has the same access token.
+scim.configure=A connection is set up in the file settings/kleenestar.scim.settings.json, under the key of its sign-in source. The access token belongs into an environment variable, for example WEBEXPRESS_Plugins__kleenestar.scim__Connections__entra__AccessToken. A change needs a restart.
+scim.audit=Open the audit log

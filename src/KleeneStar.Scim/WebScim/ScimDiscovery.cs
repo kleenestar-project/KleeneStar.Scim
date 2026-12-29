@@ -78,7 +78,7 @@ namespace KleeneStar.Scim.WebScim
                 Attribute("displayName", "The name shown everywhere"),
                 Attribute("title", "The position"),
                 Attribute("active", "Whether the account may sign in; without it, its sessions and access tokens end", type: "boolean"),
-                Complex("emails", "The e-mail address; the primary one is kept", true, Values()),
+                Complex("emails", "The e-mail address; the primary one is kept, and only one account may have it", true, Values()),
                 Complex("phoneNumbers", "The phone number; the primary one is kept", true, Values()),
                 Complex("groups", "The groups of the account", true,
                 [

@@ -23,11 +23,11 @@ A **connection** is one identity provider. It has the **key of its authenticatio
 WEBEXPRESS_Plugins__kleenestar.scim__Connections__entra__AccessToken=<at least 32 random characters>
 ```
 
-|Key                     |Default|Meaning
-|------------------------|-------|-------------------------------------------------------------------------------
-|`MaxResults`            |`200`  |The most resources of one answer (1 to 1000)
-|`AccessToken`           |       |What the provider presents as `Authorization: Bearer`; at least 32 characters
-|`SubjectFromExternalId` |`false`|Takes the `externalId` as the subject the sign-in names (see *Signing in*)
+|Key                     |Default |Meaning
+|------------------------|--------|-------------------------------------------------------------------------------
+|`MaxResults`            |`200`   |The most resources of one answer (1 to 1000)
+|`AccessToken`           |        |What the provider presents as `Authorization: Bearer`; at least 32 characters
+|`SubjectFromExternalId` |`false` |Takes the `externalId` as the subject the sign-in names (see *Signing in*)
 
 Without a connection the address answers `404`. A connection is not used, and *Settings → SCIM* and the log say why, when its key is `local`, its token is missing or short, or two connections have the same token. A change needs a restart. The settings page shows the address and the connections, never a token.
 
@@ -48,7 +48,7 @@ Only the token of a connection counts. A personal access token or the session of
 
 What a group may do is granted in KleeneStar, so a provider moves people between permissions an administrator attached to its groups, and cannot attach any.
 
-**A user name that is taken** (also as the e-mail address of another account, because both sign in) is refused with `409 uniqueness`. An account KleeneStar already has is handed over on purpose: an administrator changes its authentication source to that of the connection, and the next attempt of the provider takes it over. Taking it over by its name alone would let a provider become the administrator by creating `admin`.
+**A user name or an e-mail address that is taken** (either of them as either of another account, because both sign in) is refused with `409 uniqueness`. So a person whose address an internal account already has is not created a second time, and accounts cannot share a mailbox address. Only a value that changes is judged: an account whose address was taken otherwise can still be disabled. An account KleeneStar already has is handed over on purpose: an administrator changes its authentication source to that of the connection, and the next attempt of the provider takes it over. Taking it over by its name alone would let a provider become the administrator by creating `admin`.
 
 ## Accounts
 
@@ -83,7 +83,11 @@ A state an administrator set to `Locked` is not the provider's to lift: `active`
 
 ### Deleting
 
-`DELETE` never removes an account, since its work refers to it. The account is disabled as above, leaves the groups of the connection, and is unknown to the provider from then on (`404`). Creating it again with the same `externalId` brings it back; another person who is given the same user name gets an account of their own, and the former one loses the name.
+`DELETE` never removes an account, since its work refers to it. The account is disabled as above, leaves the groups of the connection, and is unknown to the provider from then on (`404`). Creating it again with the same `externalId` brings it back; another person who is given the same user name gets an account of their own, and the former one loses the name. While it is deleted its user name and address are free, so it does not come back (`409`) as long as somebody else has one of them.
+
+### Moving to another source
+
+An administrator who changes the authentication source of an account takes it out of the provider's reach, whether the provider had deleted it or not: the link goes with the change, and neither the `externalId` nor the user name leads to the account any more. Handed back, it is taken over like any other account of the source.
 
 ## Groups
 
@@ -91,16 +95,16 @@ A state an administrator set to `Locked` is not the provider's to lift: `active`
 
 ## Protocol
 
-|Address                                               |Methods
-|------------------------------------------------------|----------------------------------
-|`/Users`, `/Groups`                                   |`GET`, `POST`
-|`/Users/{id}`, `/Groups/{id}`                         |`GET`, `PUT`, `PATCH`, `DELETE`
-|`/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`|`GET`
-|`/Bulk`, `/Me`, `/.search`                            |`501`
+|Address                                                |Methods
+|-------------------------------------------------------|----------------------------------
+|`/Users`, `/Groups`                                    |`GET`, `POST`
+|`/Users/{id}`, `/Groups/{id}`                          |`GET`, `PUT`, `PATCH`, `DELETE`
+|`/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` |`GET`
+|`/Bulk`, `/Me`, `/.search`                             |`501`
 
 - `filter` knows every operator, junction and value path of the specification; an attribute nobody knows matches nothing, a text that is no filter is refused. Equality on `userName`, `externalId`, `displayName` and `id` narrows before anything is read.
 - `startIndex`, `count`, `attributes` and `excludedAttributes` work as specified; the order is that of the names and lasts. `sortBy` is ignored, there are no ETags.
-- A `PATCH` is applied as a whole or not at all. That of an account answers `200` with the account, that of a group `204`, unless `attributes` asks for a body.
+- A request is judged before anything is written; a refused one changes nothing, and a `PATCH` is applied as a whole or not at all. That of an account answers `200` with the account, that of a group `204`, unless `attributes` asks for a body.
 - Errors have the form of the specification, with `scimType` and a sentence naming the reason. An unexpected failure answers `500` without details; they are in the log.
 - Bodies have at most 4 MB (`413`).
 
@@ -111,7 +115,7 @@ Changes run one at a time, across replicas under the cluster lock `kleenestar.sc
 An account created through SCIM has no password. For the first sign-in through OpenID Connect the core looks for the account of the source that has the subject, then for one without a subject whose e-mail address the source vouches for. Two ways lead there:
 
 - **`SubjectFromExternalId: false`** (default): the first sign-in binds the account by its verified e-mail address. Microsoft Entra ID needs this way, since the `sub` of its sign-ins is no `externalId`.
-- **`SubjectFromExternalId: true`**: the `externalId` is the subject, and the first sign-in finds the account whatever its address. It fits providers that send the same id on both ways, such as Okta and Keycloak.
+- **`SubjectFromExternalId: true`**: the `externalId` is the subject, and the first sign-in finds the account whatever its address. It fits providers that send the same id on both ways, such as Okta and Keycloak. An `externalId` that is removed or replaced no longer signs in to the account; without a new one the next sign-in binds it by its verified e-mail address, as above. A subject that a sign-in bound stays.
 
 ## Audit
 
@@ -129,7 +133,7 @@ One source is maintained either by the synchronization of `KleeneStar.Ldap` or b
 
 ## Data
 
-`ScimLink` keeps, per connection, the `externalId`, given and family name and the deletion of an account, or the `externalId` of a group. Which source an account belongs to stands in `Identity.AuthenticationSource` alone. The table is left out of workspace exports.
+`ScimLink` keeps, per connection, the `externalId`, given and family name and the deletion of an account, or the `externalId` of a group. Which source an account belongs to stands in `Identity.AuthenticationSource` alone; a link counts only while that is the source of its connection. The table is left out of workspace exports.
 
 ## Tests
 

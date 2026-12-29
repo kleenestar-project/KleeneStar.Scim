@@ -211,6 +211,8 @@ namespace KleeneStar.Scim.Test.WebScim
         [InlineData("""{"userName":"ADMIN"}""", 409, "uniqueness")]
         [InlineData("""{"userName":"admin@example.com"}""", 409, "uniqueness")]
         [InlineData("""{"userName":"max"}""", 409, "uniqueness")]
+        [InlineData("""{"userName":"new","emails":[{"value":"Admin@example.com"}]}""", 409, "uniqueness")]
+        [InlineData("""{"userName":"new","emails":[{"value":"max@mail.example.com"}]}""", 409, "uniqueness")]
         [InlineData("""{"userName":"new","externalId":"x-max"}""", 409, "uniqueness")]
         [InlineData("[]", 400, "invalidSyntax")]
         [InlineData("{", 400, "invalidSyntax")]
@@ -313,6 +315,136 @@ namespace KleeneStar.Scim.Test.WebScim
         }
 
         /// <summary>
+        /// An account an administrator moved to another source after the provider deleted it is out
+        /// of that provider's reach: neither its external id nor its user name leads there, and the
+        /// person the provider creates again gets an account of their own.
+        /// </summary>
+        /// <param name="source">The source it was moved to; <see langword="null"/> for the internal one.</param>
+        /// <param name="state">The state the administrator left it in.</param>
+        [Theory]
+        [InlineData(null, IdentityState.Active)]
+        [InlineData(null, IdentityState.Disabled)]
+        [InlineData("okta", IdentityState.Active)]
+        [InlineData("okta", IdentityState.Disabled)]
+        public void MovedAccountIsOutOfReach(string source, IdentityState state)
+        {
+            Initialize(nameof(MovedAccountIsOutOfReach) + source + state);
+
+            var id = CreateUser("max", "e1");
+
+            Assert.Equal(204, Send("DELETE", "/Users/" + id).Status);
+            Move(id, source, state);
+
+            // its logins are taken now, whatever the external id
+            Assert.Equal(409, Send("POST", "/Users", """{"userName":"max","externalId":"e1"}""").Status);
+            Assert.Equal(409, Send("POST", "/Users", """{"userName":"max","externalId":"e2"}""").Status);
+            Assert.Equal(409, Send("POST", "/Users", """{"userName":"new","externalId":"e2","emails":[{"value":"max@mail.example.com"}]}""").Status);
+
+            Assert.NotEqual(id, CreateUser("other", "e1"));
+
+            var account = Account(id);
+
+            Assert.Equal(("max", "max@mail.example.com", state, source), (account.UserName, account.Email, account.State, account.AuthenticationSource));
+            Assert.Equal(404, Send("GET", "/Users/" + id).Status);
+        }
+
+        /// <summary>
+        /// An account moved away without having been deleted does not keep its external id from being
+        /// given again.
+        /// </summary>
+        [Fact]
+        public void MovedAccountFreesItsExternalId()
+        {
+            Initialize(nameof(MovedAccountFreesItsExternalId));
+
+            var id = CreateUser("max", "e1");
+
+            Move(id, null, IdentityState.Active);
+
+            Assert.NotEqual(id, CreateUser("other", "e1"));
+            Assert.Equal("max", Account(id).UserName);
+        }
+
+        /// <summary>
+        /// An account that is handed back to the source is taken over like any other, although the
+        /// provider deleted it before it was moved away.
+        /// </summary>
+        [Fact]
+        public void AccountHandedBackIsTakenOver()
+        {
+            Initialize(nameof(AccountHandedBackIsTakenOver));
+
+            var id = CreateUser("max", "e1");
+
+            Send("DELETE", "/Users/" + id);
+            Move(id, null, IdentityState.Active);
+            Move(id, "entra", IdentityState.Active);
+
+            Assert.Equal(200, Send("GET", "/Users/" + id).Status);
+            Assert.Equal(id, CreateUser("max", "e9"));
+        }
+
+        /// <summary>
+        /// A refused request writes nothing, also not to the deleted account whose user name it asks
+        /// for.
+        /// </summary>
+        [Fact]
+        public void RefusedRequestsChangeNothing()
+        {
+            Initialize(nameof(RefusedRequestsChangeNothing));
+
+            var former = CreateUser("max", "e1");
+            var other = CreateUser("otto", "e2");
+
+            CreateUser("erika", "e3");
+            Send("DELETE", "/Users/" + former);
+
+            var rename = """{"op":"replace","path":"userName","value":"max"}""";
+            var tooLong = new string('x', 257);
+
+            Assert.Equal(400, Send("POST", "/Users", """{"userName":"max","externalId":"e4","active":"perhaps"}""").Status);
+            Assert.Equal(400, Send("PUT", "/Users/" + other, """{"userName":"max","active":"perhaps"}""").Status);
+            Assert.Equal(400, Send("PATCH", "/Users/" + other, Patch(rename, $$"""{"op":"replace","path":"externalId","value":"{{tooLong}}"}""")).Status);
+            Assert.Equal(409, Send("PATCH", "/Users/" + other, Patch(rename, """{"op":"replace","path":"externalId","value":"e3"}""")).Status);
+
+            Assert.Equal(("max", "otto"), (Account(former).UserName, Account(other).UserName));
+
+            // nothing wrong with it, and the name is free
+            Assert.Equal(200, Send("PATCH", "/Users/" + other, Patch(rename)).Status);
+            Assert.Equal((null, "max"), (Account(former).UserName, Account(other).UserName));
+        }
+
+        /// <summary>
+        /// An e-mail address signs in to one account only, so a change to that of another account is
+        /// refused, and so is the return of a deleted account whose address somebody else has by now.
+        /// </summary>
+        [Fact]
+        public void TakenEmailIsRefused()
+        {
+            Initialize(nameof(TakenEmailIsRefused));
+
+            var id = CreateUser("max", "e1");
+            var internalId = Guid.NewGuid();
+
+            CoreHub.IdentityManager.Add(new Identity(internalId) { Name = "Erika", UserName = "erika", Email = "erika@example.com" });
+
+            Assert.Equal(409, Send("PATCH", "/Users/" + id, Patch("""{"op":"replace","path":"emails[type eq \"work\"].value","value":"Erika@example.com"}""")).Status);
+            Assert.Equal("max@mail.example.com", Account(id).Email);
+            Assert.Equal(internalId, CoreHub.IdentityManager.GetIdentityByLogin("erika@example.com").Id);
+
+            Send("DELETE", "/Users/" + id);
+
+            var internalAccount = Account(internalId);
+
+            internalAccount.Email = "max@mail.example.com";
+            CoreHub.IdentityManager.Update(internalAccount);
+
+            Assert.Equal(409, Send("POST", "/Users", """{"userName":"max","externalId":"e1","emails":[{"value":"max@mail.example.com"}]}""").Status);
+            Assert.Equal(IdentityState.Disabled, Account(id).State);
+            Assert.Equal(404, Send("GET", "/Users/" + id).Status);
+        }
+
+        /// <summary>
         /// A locked account that was deleted comes back for the provider although nothing else of it
         /// changes.
         /// </summary>
@@ -334,8 +466,8 @@ namespace KleeneStar.Scim.Test.WebScim
         }
 
         /// <summary>
-        /// An account keeps being disabled although its user name was taken by somebody else in the
-        /// meantime.
+        /// An account keeps being disabled although its user name and its e-mail address were taken by
+        /// somebody else in the meantime.
         /// </summary>
         [Fact]
         public void AConflictDoesNotPreventDisabling()
@@ -344,7 +476,7 @@ namespace KleeneStar.Scim.Test.WebScim
 
             var id = CreateUser("max");
 
-            CoreHub.IdentityManager.Add(new Identity { Name = "Other", UserName = "max", Email = "other@example.com" });
+            CoreHub.IdentityManager.Add(new Identity { Name = "Other", UserName = "max", Email = "max@mail.example.com" });
 
             Assert.Equal(200, Send("PATCH", "/Users/" + id, Patch("""{"op":"replace","path":"active","value":false}""")).Status);
             Assert.Equal(IdentityState.Disabled, Account(id).State);
@@ -385,6 +517,89 @@ namespace KleeneStar.Scim.Test.WebScim
             Initialize(nameof(ExternalIdIsTheSubjectOnDemand) + option, new() { ["Connections:entra:SubjectFromExternalId"] = option });
 
             Assert.Equal(expected, Account(CreateUser("max")).ExternalSubject);
+        }
+
+        /// <summary>
+        /// An external id that was removed no longer signs in to its former account, but to the one
+        /// it is given to next.
+        /// </summary>
+        /// <param name="method">The method.</param>
+        /// <param name="body">The request.</param>
+        [Theory]
+        [InlineData("PATCH", """{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"remove","path":"externalId"}]}""")]
+        [InlineData("PUT", """{"userName":"max","externalId":null}""")]
+        public void RemovedExternalIdIsNoSubject(string method, string body)
+        {
+            Initialize(nameof(RemovedExternalIdIsNoSubject) + method, new() { ["Connections:entra:SubjectFromExternalId"] = "true" });
+
+            var id = CreateUser("max", "e1");
+
+            // what does not mention the external id leaves both
+            Assert.Equal(200, Send("PUT", "/Users/" + id, """{"userName":"max","title":"Clerk"}""").Status);
+            Assert.Equal("e1", Account(id).ExternalSubject);
+
+            Assert.Equal(200, Send(method, "/Users/" + id, body).Status);
+            Assert.Null(Account(id).ExternalSubject);
+
+            var successor = CreateUser("erika", "e1");
+
+            Assert.Equal("e1", Account(successor).ExternalSubject);
+            Assert.Equal(successor, CoreHub.IdentityManager.GetIdentityBySource("entra", "e1").Id);
+        }
+
+        /// <summary>
+        /// The former external id is given up as the subject also when the new one belongs to the
+        /// sign-in of another account.
+        /// </summary>
+        [Fact]
+        public void ReplacedExternalIdIsNoSubject()
+        {
+            Initialize(nameof(ReplacedExternalIdIsNoSubject), new() { ["Connections:entra:SubjectFromExternalId"] = "true" });
+
+            var id = CreateUser("max", "e1");
+            var deleted = CreateUser("erika", "e2");
+
+            Assert.Equal(200, Send("PATCH", "/Users/" + id, Patch("""{"op":"replace","path":"externalId","value":"e3"}""")).Status);
+            Assert.Equal("e3", Account(id).ExternalSubject);
+
+            // the deleted account keeps its subject, by which it comes back
+            Send("DELETE", "/Users/" + deleted);
+
+            Assert.Equal(200, Send("PATCH", "/Users/" + id, Patch("""{"op":"replace","path":"externalId","value":"e2"}""")).Status);
+            Assert.Equal((null, "e2"), (Account(id).ExternalSubject, Account(deleted).ExternalSubject));
+        }
+
+        /// <summary>
+        /// A subject a sign-in bound is not the provider's: removing the external id leaves it.
+        /// </summary>
+        /// <param name="option">The option.</param>
+        [Theory]
+        [InlineData("true")]
+        [InlineData("false")]
+        public void SubjectOfASignInStays(string option)
+        {
+            Initialize(nameof(SubjectOfASignInStays) + option, new() { ["Connections:entra:SubjectFromExternalId"] = option });
+
+            var id = CreateUser("max", "e1");
+
+            Assert.True(CoreHub.CredentialManager.LinkExternalSubject(id, "bound-by-sign-in"));
+            Assert.Equal(200, Send("PATCH", "/Users/" + id, Patch("""{"op":"remove","path":"externalId"}""")).Status);
+            Assert.Equal("bound-by-sign-in", Account(id).ExternalSubject);
+        }
+
+        /// <summary>
+        /// Moves an account to another source, as an administrator does.
+        /// </summary>
+        /// <param name="id">The account.</param>
+        /// <param name="source">The source; <see langword="null"/> for the internal one.</param>
+        /// <param name="state">The state to leave it in.</param>
+        private static void Move(Guid id, string source, IdentityState state)
+        {
+            var account = Account(id);
+
+            account.AuthenticationSource = source;
+            account.State = state;
+            CoreHub.IdentityManager.Update(account);
         }
     }
 }
